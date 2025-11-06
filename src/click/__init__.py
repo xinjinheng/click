@@ -70,6 +70,28 @@ from .utils import get_binary_stream as get_binary_stream
 from .utils import get_text_stream as get_text_stream
 from .utils import open_file as open_file
 
+# Extensions
+from .extensions import ContextAwareValidationEngine
+from .extensions import SessionTrackingSystem
+from .extensions import NLCommandGenerator
+from .extensions import CrossEnvironmentAdapter
+from .extensions import SecurityAnalysisSystem
+
+# Extension decorators and commands
+from .extensions.context_aware_validation import context_aware_option
+from .extensions.context_aware_validation import context_aware_argument
+from .extensions.session_tracking import trackable_command
+from .extensions.session_tracking import revert_command
+from .extensions.session_tracking import sessions_command
+from .extensions.natural_language import natural_language_command
+from .extensions.natural_language import nl_parameter
+from .extensions.natural_language import nlp_parse_command
+from .extensions.cross_environment import cross_env_command
+from .extensions.cross_environment import env_adapted_option
+from .extensions.cross_environment import run_env_command
+from .extensions.security_analysis import secure_command
+from .extensions.security_analysis import security_analyze_command
+
 
 def __getattr__(name: str) -> object:
     import warnings
