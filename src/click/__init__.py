@@ -63,6 +63,17 @@ from .types import STRING as STRING
 from .types import Tuple as Tuple
 from .types import UNPROCESSED as UNPROCESSED
 from .types import UUID as UUID
+
+from .types_ext import PydanticType as PydanticType
+from .types_ext import JSONSchemaValidator as JSONSchemaValidator
+from .types_ext import DependentType as DependentType
+from .distributed import CommandStatus as CommandStatus
+from .distributed import DistributedCommand as DistributedCommand
+from .distributed import CommandResult as CommandResult
+from .distributed import CommandProgress as CommandProgress
+from .distributed import DistributedExecutor as DistributedExecutor
+from .distributed import LocalDistributedExecutor as LocalDistributedExecutor
+from .distributed import CommandSerializer as CommandSerializer
 from .utils import echo as echo
 from .utils import format_filename as format_filename
 from .utils import get_app_dir as get_app_dir
