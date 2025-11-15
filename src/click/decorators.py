@@ -168,6 +168,10 @@ def command(
 def command(
     name: str | _AnyCallable | None = None,
     cls: type[CmdType] | None = None,
+    depends_on: list[str] | None = None,
+    excludes: list[str] | None = None,
+    dynamic_depends: t.Callable[[Context], list[str]] | None = None,
+    strict_dependency_check: bool = False,
     **attrs: t.Any,
 ) -> Command | t.Callable[[_AnyCallable], Command | CmdType]:
     r"""Creates a new :class:`Command` and uses the decorated function as
@@ -245,6 +249,15 @@ def command(
             if sep and suffix in {"command", "cmd", "group", "grp"}:
                 cmd_name = cmd_left
 
+        # Pass dependency arguments to the command class
+        if depends_on is not None:
+            attrs["depends_on"] = depends_on
+        if excludes is not None:
+            attrs["excludes"] = excludes
+        if dynamic_depends is not None:
+            attrs["dynamic_depends"] = dynamic_depends
+        if strict_dependency_check:
+            attrs["strict_dependency_check"] = strict_dependency_check
         cmd = cls(name=cmd_name, callback=f, params=params, **attrs)
         cmd.__doc__ = f.__doc__
         return cmd
@@ -293,6 +306,10 @@ def group(
 def group(
     name: str | _AnyCallable | None = None,
     cls: type[GrpType] | None = None,
+    depends_on: list[str] | None = None,
+    excludes: list[str] | None = None,
+    dynamic_depends: t.Callable[[Context], list[str]] | None = None,
+    strict_dependency_check: bool = False,
     **attrs: t.Any,
 ) -> Group | t.Callable[[_AnyCallable], Group | GrpType]:
     """Creates a new :class:`Group` with a function as callback.  This
@@ -304,6 +321,15 @@ def group(
     """
     if cls is None:
         cls = t.cast("type[GrpType]", Group)
+
+    if depends_on is not None:
+        attrs["depends_on"] = depends_on
+    if excludes is not None:
+        attrs["excludes"] = excludes
+    if dynamic_depends is not None:
+        attrs["dynamic_depends"] = dynamic_depends
+    if strict_dependency_check:
+        attrs["strict_dependency_check"] = strict_dependency_check
 
     if callable(name):
         return command(cls=cls, **attrs)(name)

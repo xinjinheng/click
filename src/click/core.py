@@ -946,6 +946,10 @@ class Command:
         no_args_is_help: bool = False,
         hidden: bool = False,
         deprecated: bool | str = False,
+        depends_on: list[str] | None = None,
+        excludes: list[str] | None = None,
+        dynamic_depends: t.Callable[[Context], list[str]] | None = None,
+        strict_dependency_check: bool = False,
     ) -> None:
         #: the name the command thinks it has.  Upon registering a command
         #: on a :class:`Group` the group will default the command name
@@ -975,6 +979,10 @@ class Command:
         self.no_args_is_help = no_args_is_help
         self.hidden = hidden
         self.deprecated = deprecated
+        self.depends_on = depends_on or []
+        self.excludes = excludes or []
+        self.dynamic_depends = dynamic_depends
+        self.strict_dependency_check = strict_dependency_check
 
     def to_info_dict(self, ctx: Context) -> dict[str, t.Any]:
         return {
@@ -1252,10 +1260,134 @@ class Command:
         ctx._opt_prefixes.update(parser._opt_prefixes)
         return args
 
+    def _resolve_dependencies(self, ctx: Context) -> list[str]:
+        """Resolve all dependencies (static and dynamic) for this command."""
+        all_deps = set(self.depends_on)
+        seen = set()
+        stack = [self.name]
+        
+        while stack:
+            cmd_name = stack.pop()
+            if cmd_name in seen:
+                continue
+            
+            seen.add(cmd_name)
+            
+            # Get the command object
+            cmd = ctx.command
+            if isinstance(cmd, Group):
+                cmd = cmd.get_command(ctx, cmd_name) or cmd
+            
+            # Add static dependencies
+            if hasattr(cmd, 'depends_on'):
+                for dep in cmd.depends_on:
+                    if dep not in seen:
+                        all_deps.add(dep)
+                        stack.append(dep)
+            
+            # Add dynamic dependencies
+            if hasattr(cmd, 'dynamic_depends') and cmd.dynamic_depends:
+                try:
+                    dynamic_deps = cmd.dynamic_depends(ctx)
+                    for dep in dynamic_deps:
+                        if dep not in seen:
+                            all_deps.add(dep)
+                            stack.append(dep)
+        
+        return list(all_deps)
+    
+    def _detect_cyclic_dependencies(self, ctx: Context) -> None:
+        """Detect cyclic dependencies."""
+        def dfs(cmd_name: str, visited: set[str], recursion_stack: set[str]) -> bool:
+            if cmd_name in recursion_stack:
+                return True
+            if cmd_name in visited:
+                return False
+            
+            visited.add(cmd_name)
+            recursion_stack.add(cmd_name)
+            
+            # Get the command object
+            cmd = ctx.command
+            if isinstance(cmd, Group):
+                cmd = cmd.get_command(ctx, cmd_name) or cmd
+            
+            # Check static dependencies
+            deps = getattr(cmd, 'depends_on', [])
+            
+            # Check dynamic dependencies
+            if hasattr(cmd, 'dynamic_depends') and cmd.dynamic_depends:
+                try:
+                    # Pass a copy of the context that indicates we're in dependency detection
+                    detection_ctx = ctx.copy()
+                    detection_ctx._in_dependency_detection = True
+                    deps += cmd.dynamic_depends(detection_ctx)
+                except Exception as e:
+                    # Check if we should fail or continue
+                    if hasattr(ctx, '_strict_dependency_check') and ctx._strict_dependency_check:
+                        raise UsageError(f"Failed to resolve dynamic dependencies for command {cmd_name!r}: {e}")
+                    # Otherwise, proceed without dynamic dependencies but log a warning
+                    import logging
+                    logging.warning(f"Failed to resolve dynamic dependencies for command {cmd_name!r}: {e}")
+                    pass
+            
+            for dep in deps:
+                if dfs(dep, visited, recursion_stack):
+                    return True
+            
+            recursion_stack.remove(cmd_name)
+            return False
+        
+        visited = set()
+        recursion_stack = set()
+        if dfs(self.name, visited, recursion_stack):
+            cycle = ' -> '.join(recursion_stack) + f' -> {self.name}'
+            raise UsageError(f"Cyclic dependency detected: {cycle}")
+    
+    def _check_exclusions(self, ctx: Context) -> None:
+        """Check if this command excludes any already executed commands."""
+        # For simplicity, we'll check if any excluded command is in the dependency chain
+        all_deps = self._resolve_dependencies(ctx)
+        
+        for excluded_cmd in self.excludes:
+            if excluded_cmd in all_deps or excluded_cmd == self.name:
+                raise UsageError(f"Command {self.name!r} excludes command {excluded_cmd!r}")
+    
+    def _check_parameter_conflicts(self, ctx: Context) -> None:
+        """Check for parameter conflicts between commands."""
+        # Get all commands in the dependency chain
+        all_deps = self._resolve_dependencies(ctx)
+        all_commands = [self.name] + all_deps
+        
+        param_map: dict[str, list[str]] = {}
+        
+        for cmd_name in all_commands:
+            cmd = ctx.command
+            if isinstance(cmd, Group):
+                cmd = cmd.get_command(ctx, cmd_name) or cmd
+            
+            for param in cmd.get_params(ctx):
+                # Check for option conflicts (arguments can't conflict as they're positional)
+                if isinstance(param, Option):
+                    for opt in param.opts + param.secondary_opts:
+                        if opt in param_map:
+                            # Check if they're actually conflicting (same option name but different parameters)
+                            if cmd_name not in param_map[opt]:
+                                param_map[opt].append(cmd_name)
+                                if len(param_map[opt]) > 1:
+                                    raise UsageError(f"Option {opt!r} is defined in multiple commands: {', '.join(param_map[opt])}")
+                        else:
+                            param_map[opt] = [cmd_name]
+    
     def invoke(self, ctx: Context) -> t.Any:
         """Given a context, this invokes the attached callback (if it exists)
         in the right way.
         """
+        # Perform dependency checks before invoking the command
+        self._detect_cyclic_dependencies(ctx)
+        self._check_exclusions(ctx)
+        self._check_parameter_conflicts(ctx)
+        
         if self.deprecated:
             extra_message = (
                 f" {self.deprecated}" if isinstance(self.deprecated, str) else ""
