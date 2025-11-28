@@ -897,6 +897,37 @@ class Command:
                         indicating that the command is deprecated and highlights
                         its deprecation in --help. The message can be customized
                         by using a string as the value.
+    :param dependencies: List of dependency rules to validate for this command.
+    """
+    def __init__(self, name: str | None = None, context_settings: dict[str, t.Any] | None = None, callback: t.Callable[..., t.Any] | None = None, params: list[Parameter] | None = None, help: str | None = None, epilog: str | None = None, short_help: str | None = None, add_help_option: bool = True, no_args_is_help: bool = False, hidden: bool = False, deprecated: bool | str = False, dependencies: list[t.Any] | None = None) -> None:
+        # Initialize dependencies
+        self._dependencies: list[t.Any] = dependencies or []
+
+        # Call parent __init__
+        self.name = name
+        self.context_settings = context_settings or {}
+        self.callback = callback
+        self.params = params or []
+        self.help = help
+        self.epilog = epilog
+        self.short_help = short_help
+        self.add_help_option = add_help_option
+        self.no_args_is_help = no_args_is_help
+        self.hidden = hidden
+        self.deprecated = deprecated
+
+        # Other initializations...
+        self._result_callback: t.Callable[[t.Any, dict[str, t.Any]], t.Any] | None = None
+        self._parameter_source: dict[str, ParameterSource] = {}
+
+    def add_dependency(self, dependency: t.Any) -> None:
+        """Add a dependency rule to this command."""
+        self._dependencies.append(dependency)
+
+    def validate_dependencies(self, ctx: Context) -> None:
+        """Validate all dependency rules for this command."""
+        for dep in self._dependencies:
+            dep.validate(ctx)
 
     .. versionchanged:: 8.2
         This is the base class for all commands, not ``BaseCommand``.
@@ -1265,6 +1296,9 @@ class Command:
             ).format(name=self.name, extra_message=extra_message)
             echo(style(message, fg="red"), err=True)
 
+        # Validate dependencies before invoking the callback
+        self.validate_dependencies(ctx)
+
         if self.callback is not None:
             return ctx.invoke(self.callback, **ctx.params)
 
@@ -1483,6 +1517,121 @@ class Command:
     def __call__(self, *args: t.Any, **kwargs: t.Any) -> t.Any:
         """Alias for :meth:`main`."""
         return self.main(*args, **kwargs)
+
+
+class Dependency:
+    """Base class for all dependency rules."""
+    def validate(self, ctx: Context) -> None:
+        """Validate the dependency rule against the current context."""
+        raise NotImplementedError()
+
+
+class RequiredDependency(Dependency):
+    """Ensures all specified parameters are present when any of them is present."""
+    def __init__(self, *params: str):
+        self.params = params
+
+    def validate(self, ctx: Context) -> None:
+        """Validate that all specified parameters are present if any is present."""
+        present_params = []
+        missing_params = []
+        
+        for param in self.params:
+            if ctx.params.get(param) is not None:
+                present_params.append(param)
+            else:
+                missing_params.append(param)
+        
+        if present_params and missing_params:
+            raise MissingParameter(
+                param=Parameter(name=missing_params[0]),
+                message=f"Missing required parameters: {', '.join(missing_params)}"
+            )
+
+
+class MutuallyExclusiveDependency(Dependency):
+    """Ensures only one of the specified parameters is present."""
+    def __init__(self, *params: str):
+        self.params = params
+
+    def validate(self, ctx: Context) -> None:
+        """Validate that only one of the specified parameters is present."""
+        present_params = []
+        
+        for param in self.params:
+            if ctx.params.get(param) is not None:
+                present_params.append(param)
+        
+        if len(present_params) > 1:
+            raise BadParameter(
+                message=f"Parameters {', '.join(present_params)} are mutually exclusive"
+            )
+
+
+class ConditionalDependency(Dependency):
+    """Ensures a parameter is present when another parameter has a specific value."""
+    def __init__(self, if_param: str, if_value: t.Any, then_param: str, then_value: t.Any = None):
+        self.if_param = if_param
+        self.if_value = if_value
+        self.then_param = then_param
+        self.then_value = then_value
+
+    def validate(self, ctx: Context) -> None:
+        """Validate that if if_param is if_value, then_param must be present and match then_value (if specified)."""
+        if_value = ctx.params.get(self.if_param)
+        
+        if if_value == self.if_value:
+            then_value = ctx.params.get(self.then_param)
+            
+            if then_value is None:
+                raise MissingParameter(
+                    param=Parameter(name=self.then_param),
+                    message=f"Parameter {self.then_param} is required when {self.if_param} is {self.if_value}"
+                )
+            elif self.then_value is not None and then_value != self.then_value:
+                raise BadParameter(
+                    message=f"When {self.if_param} is {self.if_value}, {self.then_param} must be {self.then_value}"
+                )
+
+
+class QuantityDependency(Dependency):
+    """Ensures the number of occurrences of a parameter meets a specific condition."""
+    def __init__(self, param: str, operator: str, count: int):
+        self.param = param
+        self.operator = operator
+        self.count = count
+
+    def validate(self, ctx: Context) -> None:
+        """Validate that the number of occurrences of param meets the condition."""
+        param_value = ctx.params.get(self.param)
+        
+        # Calculate the number of occurrences
+        if isinstance(param_value, list):
+            occurrence_count = len(param_value)
+        elif param_value is not None:
+            occurrence_count = 1
+        else:
+            occurrence_count = 0
+        
+        # Validate the condition
+        valid = False
+        if self.operator == '>':
+            valid = occurrence_count > self.count
+        elif self.operator == '<':
+            valid = occurrence_count < self.count
+        elif self.operator == '==':
+            valid = occurrence_count == self.count
+        elif self.operator == '>=':
+            valid = occurrence_count >= self.count
+        elif self.operator == '<=':
+            valid = occurrence_count <= self.count
+        else:
+            raise ValueError(f"Unsupported operator: {self.operator}")
+        
+        if not valid:
+            raise BadParameter(
+                message=f"Parameter {self.param} must have {self.operator} {self.count} occurrences (found {occurrence_count})"
+            )
 
 
 class _FakeSubclassCheck(type):

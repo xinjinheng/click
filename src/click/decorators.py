@@ -11,6 +11,10 @@ from .core import Context
 from .core import Group
 from .core import Option
 from .core import Parameter
+from .core import RequiredDependency
+from .core import MutuallyExclusiveDependency
+from .core import ConditionalDependency
+from .core import QuantityDependency
 from .globals import get_current_context
 from .utils import echo
 
@@ -46,6 +50,83 @@ def pass_obj(f: t.Callable[te.Concatenate[T, P], R]) -> t.Callable[P, R]:
         return f(get_current_context().obj, *args, **kwargs)
 
     return update_wrapper(new_func, f)
+
+
+def depends_on(*params: str) -> t.Callable[[FC], FC]:
+    """Marks parameters as required together - if any is present, all must be present.
+
+    :param params: The names of the parameters that are required together.
+    """
+    def decorator(f: FC) -> FC:
+        if isinstance(f, Command):
+            cmd = f
+        else:
+            from .core import Command
+            cmd = Command(f)
+
+        cmd.add_dependency(RequiredDependency(*params))
+        return f
+
+    return decorator
+
+
+def mutually_exclusive(*params: str) -> t.Callable[[FC], FC]:
+    """Marks parameters as mutually exclusive - only one can be present.
+
+    :param params: The names of the parameters that are mutually exclusive.
+    """
+    def decorator(f: FC) -> FC:
+        if isinstance(f, Command):
+            cmd = f
+        else:
+            from .core import Command
+            cmd = Command(f)
+
+        cmd.add_dependency(MutuallyExclusiveDependency(*params))
+        return f
+
+    return decorator
+
+
+def conditional_depend(if_param: str, if_value: t.Any, then_param: str, then_value: t.Any = None) -> t.Callable[[FC], FC]:
+    """Marks a conditional dependency - if if_param is if_value, then_param must be present (and match then_value if specified).
+
+    :param if_param: The name of the parameter to check.
+    :param if_value: The value that if_param must have.
+    :param then_param: The name of the parameter that is required.
+    :param then_value: Optional value that then_param must have (default: None, any value is allowed).
+    """
+    def decorator(f: FC) -> FC:
+        if isinstance(f, Command):
+            cmd = f
+        else:
+            from .core import Command
+            cmd = Command(f)
+
+        cmd.add_dependency(ConditionalDependency(if_param, if_value, then_param, then_value))
+        return f
+
+    return decorator
+
+
+def quantity_depend(param: str, operator: str, count: int) -> t.Callable[[FC], FC]:
+    """Marks a quantity dependency - the number of occurrences of param must meet the condition.
+
+    :param param: The name of the parameter to check.
+    :param operator: The comparison operator (>, <, ==, >=, <=).
+    :param count: The number to compare against.
+    """
+    def decorator(f: FC) -> FC:
+        if isinstance(f, Command):
+            cmd = f
+        else:
+            from .core import Command
+            cmd = Command(f)
+
+        cmd.add_dependency(QuantityDependency(param, operator, count))
+        return f
+
+    return decorator
 
 
 def make_pass_decorator(
