@@ -11,6 +11,7 @@ from .core import Context
 from .core import Group
 from .core import Option
 from .core import Parameter
+from .exceptions import ExceptionHandler
 from .globals import get_current_context
 from .utils import echo
 
@@ -131,6 +132,17 @@ def pass_meta_key(
 
 
 CmdType = t.TypeVar("CmdType", bound=Command)
+
+
+def handle_exceptions(handler: ExceptionHandler) -> t.Callable[[CmdType], CmdType]:
+    """Decorator that sets the exception handler for a command.
+    
+    :param handler: The exception handler to use for the command.
+    """
+    def decorator(cmd: CmdType) -> CmdType:
+        cmd.exception_handler = handler
+        return cmd
+    return decorator
 
 
 # variant: no call, directly as decorator for a function.

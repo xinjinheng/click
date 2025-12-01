@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import collections.abc as cabc
+import json
+import os
+import traceback
 import typing as t
+from abc import ABC, abstractmethod
 from gettext import gettext as _
 from gettext import ngettext
 
@@ -9,6 +13,148 @@ from ._compat import get_text_stderr
 from .globals import resolve_color_default
 from .utils import echo
 from .utils import format_filename
+
+if t.TYPE_CHECKING:
+    from .core import Context
+
+class ExceptionHandler(ABC):
+    """Abstract base class for exception handlers.
+    
+    Defines the interface for capturing, formatting, and recovering from exceptions
+    in Click commands.
+    """
+    
+    @abstractmethod
+    def capture_exception(self, ctx: "Context", exc: Exception) -> None:
+        """Capture the exception and any relevant context information.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        """
+        pass
+    
+    @abstractmethod
+    def format_exception(self, ctx: "Context", exc: Exception) -> str:
+        """Format the exception into a string for output.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: Formatted exception string.
+        """
+        pass
+    
+    @abstractmethod
+    def recover_from_exception(self, ctx: "Context", exc: Exception) -> bool:
+        """Define the recovery strategy for the exception.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: True if the command should continue execution, False otherwise.
+        """
+        pass
+
+
+class DefaultExceptionHandler(ExceptionHandler):
+    """Default exception handler for Click commands.
+    
+    Supports capturing common exceptions, multiple output formats, and basic
+    recovery strategies.
+    """
+    
+    def __init__(self):
+        self.output_format = os.environ.get("CLICK_EXCEPTION_FORMAT", "text").lower()
+        self.recovery_strategy = "terminate"
+    
+    def capture_exception(self, ctx: "Context", exc: Exception) -> None:
+        """Capture the exception and store it in the context for later use.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        """
+        if not hasattr(ctx, "_captured_exceptions"):
+            ctx._captured_exceptions = []
+        ctx._captured_exceptions.append(exc)
+    
+    def format_exception(self, ctx: "Context", exc: Exception) -> str:
+        """Format the exception into the specified output format.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: Formatted exception string.
+        """
+        if self.output_format == "json":
+            return self._format_json(ctx, exc)
+        elif self.output_format == "brief":
+            return self._format_brief(ctx, exc)
+        else:
+            return self._format_text(ctx, exc)
+    
+    def _format_text(self, ctx: "Context", exc: Exception) -> str:
+        """Format the exception as plain text with detailed information.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: Formatted text string.
+        """
+        lines = []
+        lines.append(f"Error: {type(exc).__name__}: {str(exc)}")
+        lines.append(f"Command: {ctx.command_path}")
+        lines.append(f"Arguments: {ctx.args}")
+        lines.append(f"Parameters: {ctx.params}")
+        lines.append(f"Working Directory: {os.getcwd()}")
+        lines.append("Stack Trace:")
+        lines.append(traceback.format_exc())
+        return "\n".join(lines)
+    
+    def _format_brief(self, ctx: "Context", exc: Exception) -> str:
+        """Format the exception in a brief, one-line format.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: Formatted brief string.
+        """
+        return f"Error: {type(exc).__name__}: {str(exc)} (Command: {ctx.command_path})"
+    
+    def _format_json(self, ctx: "Context", exc: Exception) -> str:
+        """Format the exception as JSON with structured information.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: Formatted JSON string.
+        """
+        error_data = {
+            "error_type": type(exc).__name__,
+            "error_message": str(exc),
+            "command": ctx.command_path,
+            "arguments": ctx.args,
+            "parameters": ctx.params,
+            "working_directory": os.getcwd(),
+            "stack_trace": traceback.format_exc().splitlines(),
+        }
+        return json.dumps(error_data, indent=2)
+    
+    def recover_from_exception(self, ctx: "Context", exc: Exception) -> bool:
+        """Implement the recovery strategy based on the configured strategy.
+        
+        :param ctx: The current Click context.
+        :param exc: The exception that was raised.
+        :return: True if the command should continue execution, False otherwise.
+        """
+        strategy = ctx.params.get("on_error", self.recovery_strategy).lower()
+        
+        if strategy == "ignore":
+            return True
+        elif strategy == "retry":
+            # Simple retry: just return True to continue execution
+            # Note: This is a basic implementation - actual retry logic would need
+            # to be handled in the command invocation loop
+            return True
+        elif strategy == "terminate":
+            return False
+        else:
+            # Unknown strategy, default to terminate
+            return False
+
 
 if t.TYPE_CHECKING:
     from .core import Command
