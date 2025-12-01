@@ -288,6 +288,12 @@ class Context:
         token_normalize_func: t.Callable[[str], str] | None = None,
         color: bool | None = None,
         show_default: bool | None = None,
+        exception_handler: t.Any | None = None,
+        exception_output_format: str | None = None,
+        exception_recovery_strategy: str | None = None,
+        exception_retry_count: int | None = None,
+        exception_retry_delay: float | None = None,
+        exception_fallback_function: t.Callable | None = None,
     ) -> None:
         #: the parent context or `None` if none exists.
         self.parent = parent
@@ -434,6 +440,31 @@ class Context:
 
         #: Show option default values when formatting help text.
         self.show_default: bool | None = show_default
+
+        # 异常处理相关配置
+        if exception_handler is None and parent is not None:
+            exception_handler = parent.exception_handler
+        if exception_output_format is None and parent is not None:
+            exception_output_format = parent.exception_output_format
+        if exception_recovery_strategy is None and parent is not None:
+            exception_recovery_strategy = parent.exception_recovery_strategy
+        if exception_retry_count is None and parent is not None:
+            exception_retry_count = parent.exception_retry_count
+        if exception_retry_delay is None and parent is not None:
+            exception_retry_delay = parent.exception_retry_delay
+        if exception_fallback_function is None and parent is not None:
+            exception_fallback_function = parent.exception_fallback_function
+
+        self.exception_handler = exception_handler
+        self.exception_output_format = exception_output_format
+        self.exception_recovery_strategy = exception_recovery_strategy
+        self.exception_retry_count = exception_retry_count
+        self.exception_retry_delay = exception_retry_delay
+        self.exception_fallback_function = exception_fallback_function
+
+        # 将异常处理配置参数传递到异常处理器实例中
+        if self.exception_handler is not None:
+            self.exception_handler._update_config_from_context(self)
 
         self._close_callbacks: list[t.Callable[[], t.Any]] = []
         self._depth = 0
@@ -946,6 +977,7 @@ class Command:
         no_args_is_help: bool = False,
         hidden: bool = False,
         deprecated: bool | str = False,
+        exception_handler: t.Any | None = None,
     ) -> None:
         #: the name the command thinks it has.  Upon registering a command
         #: on a :class:`Group` the group will default the command name
@@ -975,6 +1007,7 @@ class Command:
         self.no_args_is_help = no_args_is_help
         self.hidden = hidden
         self.deprecated = deprecated
+        self.exception_handler = exception_handler
 
     def to_info_dict(self, ctx: Context) -> dict[str, t.Any]:
         return {
@@ -1210,7 +1243,7 @@ class Command:
             if key not in extra:
                 extra[key] = value
 
-        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
+        # 将命令的异常处理配置参数传递到上下文对象中\n        extra.setdefault('exception_handler', self.exception_handler)\n        extra.setdefault('exception_output_format', self.exception_output_format)\n        extra.setdefault('exception_recovery_strategy', self.exception_recovery_strategy)\n        extra.setdefault('exception_retry_count', self.exception_retry_count)\n        extra.setdefault('exception_retry_delay', self.exception_retry_delay)\n        extra.setdefault('exception_fallback_function', self.exception_fallback_function)\n        \n        ctx = self.context_class(self, info_name=info_name, parent=parent, **extra)
 
         with ctx.scope(cleanup=False):
             self.parse_args(ctx, args)
@@ -1266,7 +1299,25 @@ class Command:
             echo(style(message, fg="red"), err=True)
 
         if self.callback is not None:
-            return ctx.invoke(self.callback, **ctx.params)
+            try:
+                return ctx.invoke(self.callback, **ctx.params)
+            except Exception as e:
+                # 获取异常处理器
+                from click.exception_handlers import get_default_exception_handler
+                handler = self.exception_handler or ctx.params.get('exception_handler') or get_default_exception_handler()
+
+                # 检查是否处理该异常
+                if handler.capture_exception(ctx, self, e):
+                    # 格式化并输出异常信息
+                    error_message = handler.format_exception(ctx, self, e)
+                    echo(error_message, err=True)
+
+                    # 尝试恢复
+                    if handler.recover_from_exception(ctx, self, e):
+                        return None
+
+                # 如果没有处理或恢复失败，重新抛出异常
+                raise
 
     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
         """Return a list of completions for the incomplete value. Looks

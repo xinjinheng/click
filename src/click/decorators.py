@@ -245,6 +245,22 @@ def command(
             if sep and suffix in {"command", "cmd", "group", "grp"}:
                 cmd_name = cmd_left
 
+        # 检查函数是否有__click_exception_*属性
+        if hasattr(f, '__click_exception_handler__'):
+            attrs['exception_handler'] = f.__click_exception_handler__
+        if hasattr(f, '__click_exception_output_format__'):
+            attrs['exception_output_format'] = f.__click_exception_output_format__
+        if hasattr(f, '__click_exception_recovery_strategy__'):
+            attrs['exception_recovery_strategy'] = f.__click_exception_recovery_strategy__
+        if hasattr(f, '__click_exception_retry_count__'):
+            attrs['exception_retry_count'] = f.__click_exception_retry_count__
+        if hasattr(f, '__click_exception_retry_delay__'):
+            attrs['exception_retry_delay'] = f.__click_exception_retry_delay__
+        if hasattr(f, '__click_exception_fallback_function__'):
+            attrs['fallback_function'] = f.__click_exception_fallback_function__
+        if hasattr(f, '__click_exception_types__'):
+            attrs['exception_types'] = f.__click_exception_types__
+
         cmd = cls(name=cmd_name, callback=f, params=params, **attrs)
         cmd.__doc__ = f.__doc__
         return cmd
@@ -288,6 +304,60 @@ def group(
 def group(
     name: str | None = ..., cls: None = None, **attrs: t.Any
 ) -> t.Callable[[_AnyCallable], Group]: ...
+
+
+def handle_exceptions(
+    handler: t.Any = None,
+    output_format: str = None,
+    recovery_strategy: str = None,
+    retry_count: int = None,
+    retry_delay: float = None,
+    fallback_function: t.Callable = None,
+    exception_types: t.List[t.Type[Exception]] = None,
+) -> t.Callable[[FC], FC]:
+    """为命令指定异常处理器和相关配置。
+
+    :param handler: 异常处理器实例
+    :param output_format: 异常输出格式
+    :param recovery_strategy: 异常恢复策略
+    :param retry_count: 重试次数
+    :param retry_delay: 重试延迟（秒）
+    :param fallback_function: 降级函数
+    :param exception_types: 要处理的异常类型列表
+    """
+    def decorator(cmd: FC) -> FC:
+        if isinstance(cmd, Command):
+            if handler is not None:
+                cmd.exception_handler = handler
+            if output_format is not None:
+                cmd.exception_output_format = output_format
+            if recovery_strategy is not None:
+                cmd.exception_recovery_strategy = recovery_strategy
+            if retry_count is not None:
+                cmd.exception_retry_count = retry_count
+            if retry_delay is not None:
+                cmd.exception_retry_delay = retry_delay
+            if fallback_function is not None:
+                cmd.exception_fallback_function = fallback_function
+            if exception_types is not None:
+                cmd.exception_types = exception_types
+        else:
+            if handler is not None:
+                cmd.__click_exception_handler__ = handler
+            if output_format is not None:
+                cmd.__click_exception_output_format__ = output_format
+            if recovery_strategy is not None:
+                cmd.__click_exception_recovery_strategy__ = recovery_strategy
+            if retry_count is not None:
+                cmd.__click_exception_retry_count__ = retry_count
+            if retry_delay is not None:
+                cmd.__click_exception_retry_delay__ = retry_delay
+            if fallback_function is not None:
+                cmd.__click_exception_fallback_function__ = fallback_function
+            if exception_types is not None:
+                cmd.__click_exception_types__ = exception_types
+        return cmd
+    return decorator
 
 
 def group(
