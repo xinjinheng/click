@@ -25,6 +25,8 @@ from .exceptions import Abort
 from .exceptions import BadParameter
 from .exceptions import ClickException
 from .exceptions import Exit
+from .exceptions import ExceptionHandler
+from .exceptions import DefaultExceptionHandler
 from .exceptions import MissingParameter
 from .exceptions import NoArgsIsHelpError
 from .exceptions import UsageError
@@ -946,6 +948,9 @@ class Command:
         no_args_is_help: bool = False,
         hidden: bool = False,
         deprecated: bool | str = False,
+        exception_handler: ExceptionHandler | None = None,
+        exception_output_format: str | None = None,
+        exception_recovery_strategy: str | None = None,
     ) -> None:
         #: the name the command thinks it has.  Upon registering a command
         #: on a :class:`Group` the group will default the command name
@@ -975,6 +980,9 @@ class Command:
         self.no_args_is_help = no_args_is_help
         self.hidden = hidden
         self.deprecated = deprecated
+        self.exception_handler = exception_handler
+        self.exception_output_format = exception_output_format
+        self.exception_recovery_strategy = exception_recovery_strategy
 
     def to_info_dict(self, ctx: Context) -> dict[str, t.Any]:
         return {
@@ -1266,7 +1274,45 @@ class Command:
             echo(style(message, fg="red"), err=True)
 
         if self.callback is not None:
-            return ctx.invoke(self.callback, **ctx.params)
+            try:
+                return ctx.invoke(self.callback, **ctx.params)
+            except Exception as exc:
+                # Skip Click exceptions which are already handled by main()
+                if isinstance(exc, ClickException):
+                    raise
+                
+                # Get the exception handler
+                handler = self.exception_handler
+                if not handler:
+                    # Check if context has a default handler
+                    handler = ctx.meta.get("exception_handler")
+                if not handler:
+                    # Use default handler
+                    handler = DefaultExceptionHandler()
+                
+                # Apply output format and recovery strategy from command or context
+                if self.exception_output_format:
+                    handler.output_format = self.exception_output_format
+                elif ctx.meta.get("exception_output_format"):
+                    handler.output_format = ctx.meta.get("exception_output_format")
+                
+                if self.exception_recovery_strategy:
+                    handler.recovery_strategy = self.exception_recovery_strategy
+                elif ctx.meta.get("exception_recovery_strategy"):
+                    handler.recovery_strategy = ctx.meta.get("exception_recovery_strategy")
+                
+                # Capture and format the exception
+                handler.capture_exception(ctx, exc)
+                formatted_exc = handler.format_exception(ctx, exc)
+                echo(formatted_exc, err=True)
+                
+                # Apply recovery strategy
+                if not handler.recover_from_exception(ctx, exc):
+                    # If recovery fails, raise Abort to terminate execution
+                    raise Abort() from exc
+                
+                # If recovery succeeds, return None to continue
+                return None
 
     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
         """Return a list of completions for the incomplete value. Looks
@@ -1848,8 +1894,46 @@ class Group(Command):
                 # invoked with the group return value for regular
                 # groups, or an empty list for chained groups.
                 with ctx:
-                    rv = super().invoke(ctx)
-                    return _process_result([] if self.chain else rv)
+                    try:
+                        rv = super().invoke(ctx)
+                        return _process_result([] if self.chain else rv)
+                    except Exception as exc:
+                        # Skip Click exceptions which are already handled by main()
+                        if isinstance(exc, ClickException):
+                            raise
+                        
+                        # Get the exception handler
+                        handler = self.exception_handler
+                        if not handler:
+                            # Check if context has a default handler
+                            handler = ctx.meta.get("exception_handler")
+                        if not handler:
+                            # Use default handler
+                            handler = DefaultExceptionHandler()
+                        
+                        # Apply output format and recovery strategy from command or context
+                        if self.exception_output_format:
+                            handler.output_format = self.exception_output_format
+                        elif ctx.meta.get("exception_output_format"):
+                            handler.output_format = ctx.meta.get("exception_output_format")
+                        
+                        if self.exception_recovery_strategy:
+                            handler.recovery_strategy = self.exception_recovery_strategy
+                        elif ctx.meta.get("exception_recovery_strategy"):
+                            handler.recovery_strategy = ctx.meta.get("exception_recovery_strategy")
+                        
+                        # Capture and format the exception
+                        handler.capture_exception(ctx, exc)
+                        formatted_exc = handler.format_exception(ctx, exc)
+                        echo(formatted_exc, err=True)
+                        
+                        # Apply recovery strategy
+                        if not handler.recover_from_exception(ctx, exc):
+                            # If recovery fails, raise Abort to terminate execution
+                            raise Abort() from exc
+                        
+                        # If recovery succeeds, return None to continue
+                        return None
             ctx.fail(_("Missing command."))
 
         # Fetch args back out
@@ -1870,7 +1954,45 @@ class Group(Command):
                 super().invoke(ctx)
                 sub_ctx = cmd.make_context(cmd_name, args, parent=ctx)
                 with sub_ctx:
-                    return _process_result(sub_ctx.command.invoke(sub_ctx))
+                    try:
+                        return _process_result(sub_ctx.command.invoke(sub_ctx))
+                    except Exception as exc:
+                        # Skip Click exceptions which are already handled by main()
+                        if isinstance(exc, ClickException):
+                            raise
+                        
+                        # Get the exception handler
+                        handler = cmd.exception_handler
+                        if not handler:
+                            # Check if context has a default handler
+                            handler = sub_ctx.meta.get("exception_handler")
+                        if not handler:
+                            # Use default handler
+                            handler = DefaultExceptionHandler()
+                        
+                        # Apply output format and recovery strategy from command or context
+                        if cmd.exception_output_format:
+                            handler.output_format = cmd.exception_output_format
+                        elif sub_ctx.meta.get("exception_output_format"):
+                            handler.output_format = sub_ctx.meta.get("exception_output_format")
+                        
+                        if cmd.exception_recovery_strategy:
+                            handler.recovery_strategy = cmd.exception_recovery_strategy
+                        elif sub_ctx.meta.get("exception_recovery_strategy"):
+                            handler.recovery_strategy = sub_ctx.meta.get("exception_recovery_strategy")
+                        
+                        # Capture and format the exception
+                        handler.capture_exception(sub_ctx, exc)
+                        formatted_exc = handler.format_exception(sub_ctx, exc)
+                        echo(formatted_exc, err=True)
+                        
+                        # Apply recovery strategy
+                        if not handler.recover_from_exception(sub_ctx, exc):
+                            # If recovery fails, raise Abort to terminate execution
+                            raise Abort() from exc
+                        
+                        # If recovery succeeds, return None to continue
+                        return None
 
         # In chain mode we create the contexts step by step, but after the
         # base command has been invoked.  Because at that point we do not

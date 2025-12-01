@@ -30,6 +30,8 @@ from .exceptions import BadArgumentUsage as BadArgumentUsage
 from .exceptions import BadOptionUsage as BadOptionUsage
 from .exceptions import BadParameter as BadParameter
 from .exceptions import ClickException as ClickException
+from .exceptions import ExceptionHandler as ExceptionHandler
+from .exceptions import DefaultExceptionHandler as DefaultExceptionHandler
 from .exceptions import FileError as FileError
 from .exceptions import MissingParameter as MissingParameter
 from .exceptions import NoSuchOption as NoSuchOption
